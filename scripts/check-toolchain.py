@@ -5,10 +5,15 @@
 # that manifest in lib/rustlib/multirust-channel-manifest.toml (re-serialized, so it is compared
 # by content, not by bytes). Same date and same component hashes = same compiler and standard
 # libraries on every runner. Standard library only (Python >= 3.11).
+# RUST_HOST: host triple of the runner (x86_64-unknown-linux-gnu for Linux, aarch64-apple-darwin for
+# the macOS jobs of iOS, Otaku ADR-0039 §2); only these two are accepted.
+import os
 import sys
 import tomllib
 
-HOST = "x86_64-unknown-linux-gnu"
+HOST = os.environ.get("RUST_HOST", "x86_64-unknown-linux-gnu")
+if HOST not in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin"):
+    raise SystemExit(f"unexpected RUST_HOST {HOST}")
 
 
 def components(manifest, targets):
