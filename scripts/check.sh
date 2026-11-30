@@ -8,7 +8,8 @@
 #   2 bis. cargo test of the encrypted attachments (patch 0006: common vectors of Otaku, refusals).
 #   3. Dependency trees for the phone (union of the targets): the three crates of the backup primitives resolve to one
 #      version each and digest to the versions already locked upstream (no new duplicate).
-#   4. cargo audit on the lock file: a vulnerability of a crate linked for the phone fails;
+#   4. cargo audit on the lock file: a vulnerability of a crate linked for the phone fails, unless
+#      the advisory names architectures/OSes that do not overlap the shipped targets (Otaku D-423);
 #      warnings (unmaintained, yanked, or crates not linked for the phone) are printed.
 # Output: checks/ (dependency trees and the audit report, uploaded as an artifact).
 set -euo pipefail
@@ -16,8 +17,10 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
 source "$here/UPSTREAM.env"
+: "${IOS_TARGET:?}"
 src="$here/upstream"
 report="$here/checks"
+all_targets="$TARGETS $IOS_TARGET"
 
 actual="$(git -C "$src" rev-parse HEAD)"
 if [ "$actual" != "$UPSTREAM_COMMIT" ]; then
@@ -58,9 +61,11 @@ CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECK
   cargo test --locked --release -p matrix-sdk-crypto-ffi --lib attachments -- --test-threads=1
 
 # 3. Dependency trees of the library for the phone, for every shipped target (TARGETS: arm64 and
-# armv7); the crates linked for the phone are the union of both (published by build.sh too).
+# armv7; IOS_TARGET: aarch64-apple-ios, Otaku D-417/ADR-0039); the crates linked for the phone are
+# the union of all three (published by build.sh too).
 : >"$report/linked-crates.unsorted"
-for target in $TARGETS; do
+: >"$report/host-crates.unsorted"
+for target in $all_targets; do
   dep_tree() { cargo tree --locked -p matrix-sdk-crypto-ffi --target "$target" "$@"; }
   dep_tree -e normal >"$report/cargo-tree-$target-normal.txt"
   dep_tree -e features >"$report/cargo-tree-$target-features.txt"
@@ -70,9 +75,16 @@ for target in $TARGETS; do
   done
   dep_tree -e normal --prefix none --format '{p}' | sed -E 's/ \(.*\)$//' \
     >>"$report/linked-crates.unsorted"
+  # Crates whose own code (proc-macros and what they pull in) runs on the x86_64 runner itself,
+  # never on the phone: never exempted by the phone's architecture (Otaku D-423, ADR-0034 §3).
+  dep_tree -e normal --no-dedupe --prefix depth --format '{p}' >"$report/cargo-tree-$target-depth.txt"
+  python3 -I "$here/scripts/host-crates.py" "$report/cargo-tree-$target-depth.txt" \
+    >>"$report/host-crates.unsorted"
 done
 LC_ALL=C sort -u "$report/linked-crates.unsorted" >"$report/linked-crates.txt"
 rm "$report/linked-crates.unsorted"
+LC_ALL=C sort -u "$report/host-crates.unsorted" >"$report/host-crates.txt"
+rm "$report/host-crates.unsorted"
 # Expected versions: one for each crate of the primitives, and only the two versions of digest
 # already locked upstream (0.10.7 by sha2 0.10, 0.11.2 by sha2 and hmac 0.11/0.13).
 declare -A expected=(
@@ -99,12 +111,14 @@ for crate in "${!expected[@]}"; do
 done
 [ "$status" -eq 0 ] || exit 1
 
-# 4. Advisories (RustSec database, fetched now: the latest advisories, not a pinned copy).
-# cargo-audit fetches its database itself: the offline mode of cargo is lifted for it only.
+# 4. Advisories (RustSec database, fetched now: the latest advisories, not a pinned copy). An
+# advisory is blocking for a crate linked for the phone only if the architecture/OS it names (when
+# it names any) overlaps the shipped targets; closed by default (Otaku D-423, ADR-0034 §3, §9.4).
+python3 -I -m unittest discover -s "$here/tests" -p 'test_*.py' -v
 unset CARGO_NET_OFFLINE
 cargo audit --version
 audit_status=0
 cargo audit --json >"$report/cargo-audit.json" || audit_status=$?
 cargo audit --no-fetch || true
 python3 -I "$here/scripts/audit-verdict.py" "$report/cargo-audit.json" "$report/linked-crates.txt" \
-  "$audit_status" "$here/scripts/audit-exceptions.txt"
+  "$audit_status" "$here/scripts/audit-exceptions.txt" "$report/host-crates.txt" $all_targets
