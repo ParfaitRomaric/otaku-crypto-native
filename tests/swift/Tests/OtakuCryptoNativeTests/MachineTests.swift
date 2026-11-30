@@ -98,10 +98,16 @@ final class MachineTests: XCTestCase {
 
   /// A room key shared with no other device (settings of MachineBridge.swift: identity-based
   /// strategy), an event encrypted, then decrypted by the same machine (it keeps the inbound copy
-  /// of its own session).
+  /// of its own session). The identity-based strategy refuses to share before our own
+  /// cross-signing exists and is trusted (CrossSigningNotSetup, then SendingFromUnverifiedDevice):
+  /// cross-signing is bootstrapped first, the order of
+  /// test_share_identity_strategy_report_verification_violation in share_strategy.rs
+  /// (new machine, bootstrap_cross_signing, share_room_key).
   func testMegolmRoundTripOnOneDevice() throws {
     let roomId = "!glue-room:example.org"
     let m = try machine()
+    _ = try m.bootstrapCrossSigning()
+    XCTAssertTrue(m.crossSigningStatus().hasMaster)
     let settings = EncryptionSettings(
       algorithm: .megolmV1AesSha2,
       rotationPeriod: 604_800,
