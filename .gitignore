@@ -1,0 +1,9 @@
+# Fetched upstream checkout and local build/check output, never committed (D-238, ADR-0039).
+/upstream/
+/out/
+/checks/
+/gen/
+/stage/
+/diag/
+__pycache__/
+*.pyc
