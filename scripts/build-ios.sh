@@ -78,9 +78,18 @@ SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)"
 umask 0022
 upper="$(echo "$target" | tr 'a-z-' 'A-Z_')"
 lower="$(echo "$target" | tr '-' '_')"
+# This script only ever runs on the macOS job's host architecture (build.yml pins IOS_RUNNER_IMAGE
+# to an Apple silicon runner); RUST_HOST is not passed down from the "Rust toolchain" step's own
+# env: block, so it is fixed here rather than read from an unset variable.
+rust_host="aarch64-apple-darwin"
+toolchain_bin="$rustup_home/toolchains/$RUST_VERSION-$rust_host/bin"
+[ -x "$toolchain_bin/rustc" ] || fail "no rustc in $toolchain_bin: rustup toolchain install did not run, or rustup_home is wrong"
 build_env=(
   HOME="$HOME"
-  PATH="$cargo_home/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  # The toolchain's own bin dir first (always populated by `rustup toolchain install`, unlike the
+  # cargo_home/bin proxies, whose presence depends on how rustup itself was bootstrapped on the
+  # runner image).
+  PATH="$toolchain_bin:$cargo_home/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   CARGO_HOME="$cargo_home"
   RUSTUP_HOME="$rustup_home"
   RUSTUP_TOOLCHAIN="$RUST_VERSION"
