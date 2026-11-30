@@ -78,7 +78,7 @@ for target in $all_targets; do
   # Crates whose own code (proc-macros and what they pull in) runs on the x86_64 runner itself,
   # never on the phone: never exempted by the phone's architecture (Otaku D-423, ADR-0034 §3).
   dep_tree -e normal --no-dedupe --prefix depth --format '{p}' >"$report/cargo-tree-$target-depth.txt"
-  python3 -I "$here/scripts/host-crates.py" "$report/cargo-tree-$target-depth.txt" \
+  python3 -I "$here/scripts/host-crates.py" <"$report/cargo-tree-$target-depth.txt" \
     >>"$report/host-crates.unsorted"
 done
 LC_ALL=C sort -u "$report/linked-crates.unsorted" >"$report/linked-crates.txt"
