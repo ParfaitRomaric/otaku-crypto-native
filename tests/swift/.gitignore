@@ -1,0 +1,7 @@
+# Copied by prepare.sh from out/ and upstream/ before each run (never committed).
+/Generated/
+/Tests/OtakuCryptoNativeTests/fixtures/
+# SwiftPM and Xcode state.
+/.build/
+/.swiftpm/
+/Package.resolved

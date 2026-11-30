@@ -315,9 +315,11 @@ jobs:
           echo "Reproducible: $(wc -l <a/SHA256SUMS.build) identical files (iOS)"
 
   # Swift glue replayed on the iOS simulator (Otaku ADR-0039 §6): the simulator slice is built for
-  # this job only and never archived. The tests (tests/swift, a Swift package with XCTest against
-  # the common fixtures: backup, attachments, signatures, franking) are written by Kurapika before
-  # the first iOS tag; this job fails while they are missing.
+  # this job only and never archived. The tests (tests/swift, a Swift package with XCTest) replay
+  # through the glue the vectors of the Rust tests of patches 0004 (backup primitives) and 0006
+  # (attachments), with the same Otaku fixtures; open, reopen and Megolm round trip of an Olm machine;
+  # and type-check every call of the bindings made by the Expo module of Otaku. Signatures and
+  # franking are not in the binding (CryptoKit and the server in Otaku): nothing to replay here.
   swift-glue:
     needs: checks
     runs-on: macos-15
@@ -364,11 +366,40 @@ jobs:
           DEVELOPER_DIR: ${{ env.XCODE_PATH }}/Contents/Developer
         run: |
           set -euo pipefail
-          # tests/swift/Package.swift: binaryTarget(path: "../../out/OtakuCryptoNative.xcframework"),
-          # the glue of out/swift and out/include, and the fixtures of tests/swift/fixtures.
+          # SwiftPM refuses sources, binary targets and resources outside the package folder:
+          # prepare.sh copies in the simulator xcframework, the glue (out/swift), the C modules
+          # (out/include) and the Otaku fixtures of the patched upstream (patches 0004 and 0006).
+          ./tests/swift/prepare.sh
           cd tests/swift
-          xcodebuild test -scheme OtakuCryptoNativeTests \
-            -destination "platform=iOS Simulator,name=$IOS_SIMULATOR" -skipPackagePluginValidation
+          # The scheme Xcode generates for the package: "<package>-Package" when it has several
+          # products, the product's own name otherwise; both include the test target.
+          scheme="$(xcodebuild -list -json | python3 -I -c '
+          import json, sys
+          text = sys.stdin.read()
+          # Package resolution may print lines before the JSON.
+          listed = json.loads(text[text.index("{"):]) if "{" in text else {}
+          schemes = (listed.get("workspace") or listed.get("project") or {}).get("schemes", [])
+          for name in ("OtakuCryptoGlue-Package", "OtakuCryptoGlue"):
+              if name in schemes:
+                  print(name)
+                  break
+          else:
+              sys.exit("no scheme of the package among %r" % schemes)
+          ')"
+          xcodebuild test -scheme "$scheme" \
+            -destination "platform=iOS Simulator,name=$IOS_SIMULATOR" -skipPackagePluginValidation \
+            2>&1 | tee "$RUNNER_TEMP/swift-glue.log"
+          # Every test method ran (none silently left out of the scheme).
+          expected="$(grep -rhE '^ *func test[A-Za-z0-9_]*\(\)' Tests | wc -l | tr -d ' ')"
+          python3 -I - "$RUNNER_TEMP/swift-glue.log" "$expected" <<'EOF'
+          import re, sys
+          log = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+          runs = [int(n) for n in re.findall(r"Executed (\d+) tests?, with", log)]
+          ran = max(runs, default=0)
+          if ran != int(sys.argv[2]):
+              sys.exit("ran %d tests, expected %s" % (ran, sys.argv[2]))
+          print("swift glue tests: %d" % ran)
+          EOF
 
   release:
     needs: [compare, compare-ios, swift-glue]
